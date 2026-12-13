@@ -59,7 +59,27 @@ Open `http://<mirror-ip>:8080/motiondetect` (port = MagicMirror `port`). Your br
 | **Display** | Hide modules while nobody is recognized, always visible modules, greeting – plus a table showing which module is visible for whom |
 | **Holiday** | Holiday mode on/off, scheduled holiday periods, alert rules |
 | **E-mail** | SMTP settings, recipients, e-mail language, test e-mail |
-| **Security** | Password for the web GUI |
+| **Security** | Password and access token for the web GUI |
+
+### Access token
+
+Instead of (or in addition to) the password you can use an **access token** – handy as a bookmark on your phone or for scripts and home automation.
+
+1. Open **Security → Access token → Generate token**.
+2. Copy the **access link** (`http://<mirror>:8080/motiondetect?token=…`) and open it once on each device. The browser keeps the token in a cookie and the token is removed from the address bar.
+3. Scripts send the token as header:
+
+   ```bash
+   curl -H "Authorization: Bearer <token>" http://<mirror>:8080/motiondetect/api/status
+   ```
+
+   (`X-MotionDetect-Token: <token>` works as well.)
+
+The token is shown only once – the mirror stores just its SHA-256 hash. *Generate new token* invalidates the old one, *Revoke token* removes it. You can also set a token in `config.js` (`admin: { token: "..." }`); a token generated in the GUI takes precedence.
+
+Without a valid token or password the GUI shows a login page asking for the token (and the browser's password prompt if a password is set). After 10 failed attempts a client is blocked for 10 minutes.
+
+Use `https` (e.g. a reverse proxy) if you access the mirror from outside your home network – over plain `http` the token and password are sent unencrypted.
 
 ## Showing modules to specific persons
 
@@ -142,7 +162,10 @@ config: {
 		from: "", to: "",            // to: comma separated
 		subjectPrefix: "[MagicMirror]"
 	},
-	admin: { password: "" }
+	admin: {
+		password: "",                // web GUI password (HTTP Basic auth, any user name)
+		token: ""                    // web GUI / API access token, better generated in the GUI
+	}
 }
 ```
 
@@ -163,7 +186,7 @@ config: {
 
 Persons, face crops and descriptors, alert pictures, the event log and GUI settings are stored in `~/.mmm-motiondetect` (set `MMM_MOTIONDETECT_DATA` to change it) – outside the module folder, because MagicMirror publishes module folders on the web server. Photos uploaded in the GUI are analysed in your browser; only a 160×160 face crop and the 128-number descriptor are sent to the mirror. Nothing leaves your network except the alert e-mails.
 
-Set a GUI password: the GUI shows live camera images.
+Set a GUI password or access token: the GUI shows live camera images.
 
 ## License
 

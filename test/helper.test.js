@@ -162,3 +162,87 @@ test("reset keeps the GUI password", async () => {
 	assert.strictEqual(helper.getSettings().recognition.matchThreshold, 0.5);
 	assert.strictEqual((await req("/settings")).status, 401);
 });
+
+// ---- access token -------------------------------------------------------------
+
+const raw = (url, headers = {}, opts = {}) => fetch(url, { redirect: "manual", headers, ...opts });
+const gui = () => base.replace("/api", "");
+let token;
+
+test("token: generate (stored as hash), sets cookie, masked in settings", async () => {
+	const r = await fetch(`${base}/token`, { method: "POST", headers: { authorization: `Basic ${Buffer.from("x:pw123").toString("base64")}`, "content-type": "application/json" }, body: "{}" });
+	assert.strictEqual(r.status, 200);
+	token = (await r.json()).token;
+	assert.match(token, /^[\w-]{32}$/);
+	assert.match(r.headers.get("set-cookie"), /^md_token=[\w-]+; Max-Age=\d+; Path=\/motiondetect; HttpOnly; SameSite=Lax/);
+	const stored = JSON.parse(fs.readFileSync(path.join(dataDir, "settings.json"), "utf8")).admin.token;
+	assert.match(stored, /^sha256\$[0-9a-f]{64}$/);
+	assert.ok(!stored.includes(token));
+	const s = await raw(`${base}/settings`, { authorization: `Bearer ${token}` });
+	assert.strictEqual((await s.json()).settings.admin.token, "********");
+});
+
+test("token: accepted as Bearer, X-MotionDetect-Token, cookie and query; wrong token rejected", async () => {
+	assert.strictEqual((await raw(`${base}/status`, { authorization: `Bearer ${token}` })).status, 200);
+	assert.strictEqual((await raw(`${base}/status`, { "x-motiondetect-token": token })).status, 200);
+	assert.strictEqual((await raw(`${base}/status`, { cookie: `other=1; md_token=${token}` })).status, 200);
+	assert.strictEqual((await raw(`${base}/status?token=${token}`)).status, 200);
+	const bad = await raw(`${base}/status`, { authorization: "Bearer nope" });
+	assert.strictEqual(bad.status, 401);
+	assert.strictEqual((await bad.json()).code, "ERR_AUTH");
+	helper.failures.clear();
+});
+
+test("token: link sets cookie and redirects; login page for missing/invalid token", async () => {
+	const r = await raw(`${gui()}?token=${token}`);
+	assert.strictEqual(r.status, 303);
+	assert.strictEqual(r.headers.get("location"), "motiondetect");
+	assert.match(r.headers.get("set-cookie"), /md_token=/);
+	const page = await raw(gui(), { cookie: `md_token=${token}` });
+	assert.strictEqual(page.status, 200);
+	assert.match(await page.text(), /admin\.js/);
+	const login = await raw(gui());
+	assert.strictEqual(login.status, 401);
+	assert.match(login.headers.get("www-authenticate"), /Basic/); // password is set as well
+	assert.match(await login.text(), /name="token"/);
+	const invalid = await raw(`${gui()}?token=wrong`);
+	assert.match(await invalid.text(), /Ungültiges Token/); // mirror language is German here
+	helper.failures.clear();
+});
+
+test("token: saving settings keeps the token, reset keeps the token", async () => {
+	const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+	const s = await (await raw(`${base}/settings`, auth)).json();
+	s.settings.admin.token = "hacked";
+	await raw(`${base}/settings`, auth, { method: "POST", body: JSON.stringify({ settings: s.settings }) });
+	assert.strictEqual((await raw(`${base}/status`, auth)).status, 200);
+	await raw(`${base}/settings/reset`, auth, { method: "POST", body: "{}" });
+	assert.strictEqual((await raw(`${base}/status`, auth)).status, 200);
+});
+
+test("token: revoke clears cookie, token stops working, password still works", async () => {
+	const r = await raw(`${base}/token`, { authorization: `Bearer ${token}` }, { method: "DELETE" });
+	assert.strictEqual(r.status, 200);
+	assert.match(r.headers.get("set-cookie"), /md_token=; Max-Age=0/);
+	assert.strictEqual((await raw(`${base}/status`, { authorization: `Bearer ${token}` })).status, 401);
+	assert.strictEqual((await req("/status", {}, "pw123")).status, 200);
+	helper.failures.clear();
+});
+
+test("token: plain text token from config.js works and can be revoked in the GUI", async () => {
+	helper.socketNotificationReceived("INIT", { config: { admin: { token: "from-config-js" } }, language: "en" });
+	assert.strictEqual((await raw(`${base}/status`, { authorization: "Bearer from-config-js" })).status, 200);
+	await raw(`${base}/token`, { authorization: "Bearer from-config-js" }, { method: "DELETE" });
+	assert.strictEqual((await raw(`${base}/status`, { authorization: "Bearer from-config-js" })).status, 401);
+	helper.overrides = {}; // like "reset" of the GUI token
+	assert.strictEqual((await raw(`${base}/status`, { authorization: "Bearer from-config-js" })).status, 200);
+	helper.failures.clear();
+});
+
+test("lockout after 10 failed attempts", async () => {
+	for (let i = 0; i < 10; i++) await raw(`${base}/status`, { authorization: "Bearer wrong" });
+	const r = await raw(`${base}/status`, { authorization: "Bearer from-config-js" });
+	assert.strictEqual(r.status, 429);
+	helper.failures.clear();
+	assert.strictEqual((await raw(`${base}/status`, { authorization: "Bearer from-config-js" })).status, 200);
+});

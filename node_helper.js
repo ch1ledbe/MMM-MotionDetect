@@ -24,7 +24,7 @@ try {
 }
 
 const DEFAULTS = require("./lib/defaults");
-const { deepMerge, diff, sanitize, clone, isHolidayActive, slugify, hashPassword, verifyPassword, format } = require("./lib/utils");
+const { deepMerge, diff, sanitize, clone, isHolidayActive, slugify, hashPassword, verifyPassword, generateToken, hashToken, verifyToken, format } = require("./lib/utils");
 const { sendMail } = require("./lib/mailer");
 
 const MASK = "********";
@@ -32,6 +32,9 @@ const BASE = "/motiondetect";
 const MAX_EVENTS = 200;
 const MAX_ALERT_IMAGES = 50;
 const MAX_FACES_PER_PERSON = 30;
+const COOKIE = "md_token";
+const MAX_FAILURES = 10;
+const LOCKOUT_MINUTES = 10;
 
 module.exports = NodeHelper.create({
 	start () {
@@ -130,7 +133,16 @@ module.exports = NodeHelper.create({
 		const s = this.getSettings();
 		if (s.email.pass) s.email.pass = MASK;
 		if (s.admin.password) s.admin.password = MASK;
+		if (s.admin.token) s.admin.token = MASK;
 		return s;
+	},
+
+	/** Stores a new (hashed) access token, or "" to revoke it. */
+	setAdminToken (stored) {
+		const merged = this.getSettings();
+		merged.admin.token = stored;
+		this.overrides = diff(this.baseSettings(), merged, DEFAULTS);
+		this.writeJson("settings.json", this.overrides);
 	},
 
 	saveSettings (posted) {
@@ -144,6 +156,7 @@ module.exports = NodeHelper.create({
 			else if (pw) merged.admin.password = hashPassword(pw);
 			else merged.admin.password = "";
 		}
+		merged.admin.token = current.admin.token; // only changed via /api/token
 		this.overrides = diff(this.baseSettings(), merged, DEFAULTS);
 		this.writeJson("settings.json", this.overrides);
 		this.broadcastSettings();
@@ -321,6 +334,56 @@ module.exports = NodeHelper.create({
 		return face;
 	},
 
+	// ------------------------------------------------------------------ authentication helpers
+
+	isLockedOut (ip) {
+		const f = this.failures && this.failures.get(ip);
+		return Boolean(f && f.lockedUntil > Date.now());
+	},
+
+	/** After MAX_FAILURES wrong passwords / tokens within LOCKOUT_MINUTES the client is locked out. */
+	registerFailure (ip) {
+		if (!this.failures) this.failures = new Map();
+		const now = Date.now();
+		let f = this.failures.get(ip);
+		if (!f || now - f.first > LOCKOUT_MINUTES * 60000) f = { first: now, count: 0, lockedUntil: 0 };
+		f.count++;
+		if (f.count >= MAX_FAILURES) {
+			f.lockedUntil = now + LOCKOUT_MINUTES * 60000;
+			Log.warn(`[MMM-MotionDetect] too many failed logins from ${ip}, locked for ${LOCKOUT_MINUTES} min`);
+			this.addEvent({ type: "login_locked", name: ip });
+		}
+		this.failures.set(ip, f);
+	},
+
+	cookieAttributes (req) {
+		return `Path=${BASE}; HttpOnly; SameSite=Lax${req.secure ? "; Secure" : ""}`;
+	},
+
+	setTokenCookie (req, res, token) {
+		res.append("Set-Cookie", `${COOKIE}=${encodeURIComponent(token)}; Max-Age=${365 * 24 * 3600}; ${this.cookieAttributes(req)}`);
+	},
+
+	clearTokenCookie (req, res) {
+		res.append("Set-Cookie", `${COOKIE}=; Max-Age=0; ${this.cookieAttributes(req)}`);
+	},
+
+	/** Small translated page to enter the access token. */
+	loginPage (invalid) {
+		const t = this.translations(this.language());
+		return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MMM-MotionDetect</title><style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#101418;color:#e6e9ed;font:15px/1.45 system-ui,sans-serif}
+form{background:#1a2027;border:1px solid #2b333d;border-radius:10px;padding:24px;width:min(380px,90vw)}
+h1{font-size:18px;margin:0 0 8px}p{color:#8b96a3;margin:0 0 16px}.err{color:#ef5350}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:9px 12px;border-radius:7px;border:1px solid #2b333d;background:#232a33;color:inherit}
+button{margin-top:10px;background:#3d8bfd;border-color:#3d8bfd;color:#fff;cursor:pointer}</style></head><body>
+<form method="get" action="${BASE.slice(1)}"><h1>${escapeHtml(t.AUTH_TITLE)}</h1>
+${invalid ? `<p class="err">${escapeHtml(t.AUTH_INVALID)}</p>` : `<p>${escapeHtml(t.AUTH_TEXT)}</p>`}
+<input name="token" type="password" autocomplete="off" placeholder="${escapeHtml(t.AUTH_PLACEHOLDER)}" required autofocus>
+<button>${escapeHtml(t.AUTH_SUBMIT)}</button></form></body></html>`;
+	},
+
 	// ------------------------------------------------------------------ web GUI / REST API
 
 	registerRoutes () {
@@ -330,18 +393,34 @@ module.exports = NodeHelper.create({
 			return;
 		}
 
+		// Access is granted with a valid token (Bearer header, X-MotionDetect-Token header,
+		// cookie set by the token link, or ?token=) or with the password (HTTP Basic auth).
 		const auth = (req, res, next) => {
-			const stored = this.getSettings().admin.password;
-			if (!stored) return next();
-			const header = req.headers.authorization || "";
-			const m = (/^Basic (.+)$/i).exec(header);
-			if (m) {
-				const decoded = Buffer.from(m[1], "base64").toString("utf8");
-				const pw = decoded.slice(decoded.indexOf(":") + 1);
-				if (verifyPassword(pw, stored)) return next();
+			const { password, token } = this.getSettings().admin;
+			if (!password && !token) return next();
+
+			const ip = req.ip || (req.socket && req.socket.remoteAddress) || "?";
+			if (this.isLockedOut(ip)) {
+				res.set("Retry-After", String(LOCKOUT_MINUTES * 60));
+				return res.status(429).send("Too many failed attempts");
 			}
-			res.set("WWW-Authenticate", "Basic realm=\"MMM-MotionDetect\", charset=\"UTF-8\"");
-			return res.status(401).send("Authentication required");
+
+			const givenToken = requestToken(req);
+			if (token && givenToken && verifyToken(givenToken, token)) return next();
+
+			const basic = (/^Basic (.+)$/i).exec(req.headers.authorization || "");
+			if (password && basic) {
+				const decoded = Buffer.from(basic[1], "base64").toString("utf8");
+				if (verifyPassword(decoded.slice(decoded.indexOf(":") + 1), password)) return next();
+			}
+
+			if (givenToken || basic) this.registerFailure(ip);
+			if (password) res.set("WWW-Authenticate", "Basic realm=\"MMM-MotionDetect\", charset=\"UTF-8\"");
+			if (req.path.replace(/\/$/, "") === BASE) {
+				res.set("Cache-Control", "no-store");
+				return res.status(401).type("html").send(this.loginPage(Boolean(givenToken)));
+			}
+			return res.status(401).json({ error: "authentication required", code: "ERR_AUTH" });
 		};
 
 		// wraps async handlers, parses JSON bodies and maps errors to HTTP responses
@@ -357,6 +436,12 @@ module.exports = NodeHelper.create({
 		};
 
 		app.get(BASE, auth, (req, res) => {
+			// token link: remember the token in a cookie and remove it from the address bar
+			const { token } = this.getSettings().admin;
+			if (typeof req.query.token === "string" && token && verifyToken(req.query.token, token)) {
+				this.setTokenCookie(req, res, req.query.token);
+				return res.redirect(303, req.path.endsWith("/") ? `../${BASE.slice(1)}` : BASE.slice(1));
+			}
 			if (req.path.endsWith("/")) return res.redirect(301, `../${BASE.slice(1)}`);
 			res.set("Cache-Control", "no-store");
 			return res.sendFile(path.join(this.path, "public", "admin.html"));
@@ -380,11 +465,29 @@ module.exports = NodeHelper.create({
 			return { settings: this.maskedSettings() };
 		}));
 		app.post(`${api}/settings/reset`, auth, h(() => {
-			const pw = this.overrides.admin && this.overrides.admin.password;
-			this.overrides = pw ? { admin: { password: pw } } : {}; // keep the GUI password
+			// keep GUI password and access token, otherwise the user could lock himself out
+			const admin = {};
+			for (const k of ["password", "token"]) {
+				if (this.overrides.admin && this.overrides.admin[k] !== undefined) admin[k] = this.overrides.admin[k];
+			}
+			this.overrides = Object.keys(admin).length ? { admin } : {};
 			this.writeJson("settings.json", this.overrides);
 			this.broadcastSettings();
 			return { settings: this.maskedSettings() };
+		}));
+
+		// ---- access token
+		app.post(`${api}/token`, auth, h((req, res) => {
+			const token = generateToken();
+			this.setAdminToken(hashToken(token));
+			this.setTokenCookie(req, res, token); // keep this browser logged in
+			this.addEvent({ type: "token_created" });
+			return { token };
+		}));
+		app.delete(`${api}/token`, auth, h((req, res) => {
+			this.setAdminToken("");
+			this.clearTokenCookie(req, res);
+			this.addEvent({ type: "token_revoked" });
 		}));
 
 		// ---- status
@@ -501,6 +604,25 @@ module.exports = NodeHelper.create({
 
 function httpError (status, message) {
 	return Object.assign(new Error(message), { status });
+}
+
+/** Token from "Authorization: Bearer", "X-MotionDetect-Token", the cookie or ?token= */
+function requestToken (req) {
+	const bearer = (/^Bearer\s+(\S+)$/i).exec(req.headers.authorization || "");
+	if (bearer) return bearer[1];
+	if (req.headers["x-motiondetect-token"]) return String(req.headers["x-motiondetect-token"]);
+	if (req.query && typeof req.query.token === "string" && req.query.token) return req.query.token;
+	for (const part of String(req.headers.cookie || "").split(";")) {
+		const i = part.indexOf("=");
+		if (i > 0 && part.slice(0, i).trim() === COOKIE) {
+			try {
+				return decodeURIComponent(part.slice(i + 1).trim()) || null;
+			} catch {
+				return null;
+			}
+		}
+	}
+	return null;
 }
 
 function escapeHtml (s) {

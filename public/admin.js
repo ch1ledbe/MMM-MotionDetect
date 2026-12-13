@@ -78,7 +78,8 @@
 		security: [
 			{ title: "SEC_SECURITY", fields: [
 				{ k: "admin.password", t: "password", l: "F_ADMIN_PASSWORD", h: "H_ADMIN_PASSWORD" }
-			] }
+			] },
+			{ title: "SEC_TOKEN", custom: "token" }
 		]
 	};
 
@@ -131,6 +132,9 @@
 			credentials: "same-origin"
 		});
 		const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+		if (res.status === 401 && data && data.code === "ERR_AUTH") {
+			location.reload(); // token revoked / changed -> show login page
+		}
 		if (!res.ok) {
 			const err = new Error((data && data.error) || res.statusText);
 			err.code = data && data.code;
@@ -210,6 +214,8 @@
 				const card = el("div", { class: "card" }, el("h2", { text: t(sec.title) }));
 				if (sec.custom === "modules") {
 					card.append(el("p", { class: "hint", text: t("H_MODULES") }), el("div", { id: "modulesTable" }));
+				} else if (sec.custom === "token") {
+					card.append(el("div", { id: "tokenBox" }));
 				} else {
 					sec.fields.forEach((f) => card.append(renderField(f)));
 				}
@@ -220,7 +226,81 @@
 			}));
 		}
 		renderModulesTable();
+		renderToken();
 		updateSaveBar();
+	}
+
+	// ------------------------------------------------------------------ access token
+	let newToken = null; // shown only right after it was generated
+
+	function tokenLink (token) {
+		return `${location.origin}${ROOT}/motiondetect?token=${encodeURIComponent(token)}`;
+	}
+
+	function copyButton (text) {
+		return el("button", { class: "small", text: t("TOKEN_COPY"), onclick: async () => {
+			try {
+				await navigator.clipboard.writeText(text);
+				toast(t("TOKEN_COPIED"));
+			} catch {
+				prompt(t("TOKEN_COPY"), text); // clipboard API needs https or localhost
+			}
+		} });
+	}
+
+	function renderToken () {
+		const box = $("#tokenBox");
+		if (!box || !saved) return;
+		const active = Boolean(saved.admin.token);
+		const parts = [
+			el("p", { class: "hint", text: t("H_TOKEN") }),
+			el("div", { class: "row" },
+				el("span", { class: `badge ${active ? "ok" : ""}`, text: active ? t("TOKEN_ACTIVE") : t("TOKEN_NONE") }),
+				el("button", { class: active ? "" : "primary", text: active ? t("TOKEN_REGENERATE") : t("TOKEN_GENERATE"), onclick: generateToken }),
+				active ? el("button", { class: "danger", text: t("TOKEN_REVOKE"), onclick: revokeToken }) : null)
+		];
+		if (newToken) {
+			const link = tokenLink(newToken);
+			parts.push(el("div", { class: "token-new" },
+				el("p", { class: "warn", text: t("TOKEN_SHOWN_ONCE") }),
+				el("label", { text: t("TOKEN_LINK") }),
+				el("div", { class: "row" }, el("input", { type: "text", readOnly: true, value: link, class: "mono", onfocus: (e) => e.target.select() }), copyButton(link)),
+				el("label", { text: t("TOKEN") }),
+				el("div", { class: "row" }, el("input", { type: "text", readOnly: true, value: newToken, class: "mono", onfocus: (e) => e.target.select() }), copyButton(newToken)),
+				el("p", { class: "hint", text: t("H_TOKEN_API") }),
+				el("pre", { class: "mono", text: `curl -H "Authorization: Bearer ${newToken}" ${location.origin}${API}/status` })));
+		}
+		box.replaceChildren(...parts);
+	}
+
+	async function generateToken () {
+		if (saved.admin.token && !confirm(t("TOKEN_REGENERATE_CONFIRM"))) return;
+		try {
+			const r = await api("/token", { method: "POST", body: {} });
+			newToken = r.token;
+			saved.admin.token = MASK;
+			form.admin.token = MASK;
+			renderToken();
+		} catch (e) {
+			toast(errorText(e), true);
+		}
+	}
+
+	async function revokeToken () {
+		const confirmKey = saved.admin.password ? "TOKEN_REVOKE_CONFIRM" : "TOKEN_REVOKE_CONFIRM_OPEN";
+		if (!confirm(t(confirmKey))) return;
+		try {
+			await api("/token", { method: "DELETE" });
+			newToken = null;
+			saved.admin.token = "";
+			form.admin.token = "";
+			renderToken();
+			toast(t("TOKEN_REVOKED"));
+			// without password the page is open now; with password the browser asks for it
+			if (saved.admin.password) setTimeout(() => location.reload(), 1200);
+		} catch (e) {
+			toast(errorText(e), true);
+		}
 	}
 
 	function renderField (f) {

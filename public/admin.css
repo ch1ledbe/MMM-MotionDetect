@@ -179,3 +179,11 @@ th { color: var(--muted); font-weight: 500; }
 	.field .hint { grid-column: 1; }
 	main { padding: 12px; }
 }
+
+.token-new { margin-top: 16px; padding: 14px; border: 1px solid var(--warn); border-radius: 8px; background: rgba(240, 180, 41, .06); }
+.token-new label { display: block; margin-top: 10px; font-weight: 500; }
+.token-new .row { margin-top: 4px; flex-wrap: nowrap; }
+.token-new input { flex: 1; max-width: none; }
+.warn { color: var(--warn); margin: 0; }
+.mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+pre.mono { background: #141a20; padding: 10px; border-radius: 6px; overflow-x: auto; white-space: pre; }
