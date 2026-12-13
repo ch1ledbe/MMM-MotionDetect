@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>MMM-MotionDetect</title>
+	<link rel="stylesheet" href="modules/MMM-MotionDetect/public/admin.css">
+</head>
+<body>
+	<header>
+		<h1 data-t="TITLE">Motion &amp; Face Recognition</h1>
+		<span id="online" class="badge"></span>
+		<label class="lang">
+			<span data-t="LANGUAGE">Language</span>
+			<select id="lang"></select>
+		</label>
+	</header>
+
+	<nav id="tabs">
+		<button data-tab="status" data-t="TAB_STATUS">Status</button>
+		<button data-tab="persons" data-t="TAB_PERSONS">Persons</button>
+		<button data-tab="detection" data-t="TAB_DETECTION">Detection</button>
+		<button data-tab="display" data-t="TAB_DISPLAY">Display</button>
+		<button data-tab="holiday" data-t="TAB_HOLIDAY">Holiday</button>
+		<button data-tab="email" data-t="TAB_EMAIL">E-mail</button>
+		<button data-tab="security" data-t="TAB_SECURITY">Security</button>
+	</nav>
+
+	<main>
+		<!-- STATUS -->
+		<section data-panel="status">
+			<div class="card">
+				<div class="grid-status" id="statusGrid"></div>
+				<div class="row">
+					<button id="holidayToggle" class="primary"></button>
+					<button id="liveBtn" data-t="LIVE_VIEW">Live view</button>
+				</div>
+				<div id="live" class="live hidden">
+					<div class="live-wrap"><img id="liveImg" alt=""><div id="liveBoxes"></div></div>
+				</div>
+			</div>
+			<div class="card">
+				<div class="card-head">
+					<h2 data-t="EVENTS">Events</h2>
+					<button id="clearEvents" class="small" data-t="CLEAR">Clear</button>
+				</div>
+				<ul id="events" class="events"></ul>
+			</div>
+			<div class="card">
+				<div class="card-head">
+					<h2 data-t="ALERTS">Alert snapshots</h2>
+					<button id="clearAlerts" class="small" data-t="CLEAR">Clear</button>
+				</div>
+				<div id="alerts" class="thumbs"></div>
+			</div>
+		</section>
+
+		<!-- PERSONS -->
+		<section data-panel="persons">
+			<div class="card">
+				<form id="addPerson" class="row">
+					<input id="newName" required maxlength="50" data-tp="P_NAME">
+					<button class="primary" data-t="P_ADD">Add person</button>
+				</form>
+				<p class="hint" data-t="P_TIP"></p>
+			</div>
+			<div id="persons"></div>
+		</section>
+
+		<!-- settings panels are generated from the schema in admin.js -->
+		<section data-panel="detection"></section>
+		<section data-panel="display"></section>
+		<section data-panel="holiday"></section>
+		<section data-panel="email"></section>
+		<section data-panel="security"></section>
+	</main>
+
+	<div id="saveBar" class="savebar hidden">
+		<span data-t="UNSAVED">Unsaved changes</span>
+		<button id="resetBtn" data-t="RESET">Reset to config.js</button>
+		<button id="saveBtn" class="primary" data-t="SAVE">Save</button>
+	</div>
+	<div id="toast" class="toast hidden"></div>
+	<input type="file" id="fileInput" accept="image/*" multiple hidden>
+
+	<script src="modules/MMM-MotionDetect/public/admin.js"></script>
+</body>
+</html>

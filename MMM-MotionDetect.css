@@ -1,0 +1,25 @@
+.mmm-motiondetect {
+	text-align: inherit;
+}
+
+.mmm-motiondetect .md-greeting {
+	margin-bottom: 4px;
+}
+
+.mmm-motiondetect .md-holiday {
+	color: #f0b429;
+}
+
+.mmm-motiondetect .md-error {
+	color: #ff6b6b;
+	max-width: 320px;
+}
+
+.mmm-motiondetect .md-preview {
+	display: block;
+	width: 240px;
+	height: 180px;
+	margin-top: 6px;
+	border: 1px solid #444;
+	transform: scaleX(-1);
+}
