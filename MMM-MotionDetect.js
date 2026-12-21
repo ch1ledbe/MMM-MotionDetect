@@ -61,6 +61,10 @@ Module.register("MMM-MotionDetect", {
 		this.faceApiReady = false;
 		this.loadedDetector = null;
 		this.cameraOk = false;
+		this.cameraSource = null; // "browser" or "rpicam"
+		this.cameraRun = 0;
+		this.frameId = 0;
+		this.frameAt = 0;
 		this.error = null;
 		this.devices = [];
 		this.greeting = null;
@@ -231,14 +235,28 @@ Module.register("MMM-MotionDetect", {
 	async startCamera () {
 		this.stopCamera();
 		clearTimeout(this.cameraRetry);
+		const run = ++this.cameraRun; // invalidates older, still running starts
 		const c = this.settings.camera;
 		try {
+			const tryPi = c.source === "rpicam" || (c.source !== "browser" && !c.deviceId);
+			if (tryPi && await this.startPiCamera(run, c.source === "rpicam")) {
+				if (run !== this.cameraRun) return;
+				this.cameraStarted("rpicam");
+				this.pollPiCamera(run);
+				return;
+			}
+			if (run !== this.cameraRun) return;
 			if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
 				throw new Error("getUserMedia is not supported by this browser");
 			}
 			const video = { width: { ideal: c.width }, height: { ideal: c.height } };
 			if (c.deviceId) video.deviceId = { exact: c.deviceId };
-			this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+			const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+			if (run !== this.cameraRun) {
+				stream.getTracks().forEach((t) => t.stop());
+				return;
+			}
+			this.stream = stream;
 
 			if (!this.video) {
 				this.video = document.createElement("video");
@@ -250,9 +268,7 @@ Module.register("MMM-MotionDetect", {
 			}
 			this.video.srcObject = this.stream;
 			await this.video.play();
-			this.cameraOk = true;
-			this.error = null;
-			this.prevGray = null;
+			if (run !== this.cameraRun) return;
 			try {
 				this.devices = (await navigator.mediaDevices.enumerateDevices())
 					.filter((d) => d.kind === "videoinput")
@@ -260,18 +276,86 @@ Module.register("MMM-MotionDetect", {
 			} catch {
 				this.devices = [];
 			}
-			Log.info("[MMM-MotionDetect] camera started");
+			this.cameraStarted("browser");
 		} catch (e) {
-			this.cameraOk = false;
-			this.error = e.message || String(e);
-			Log.error(`[MMM-MotionDetect] camera error: ${this.error}`);
-			this.cameraRetry = setTimeout(() => this.startCamera(), 30000);
+			if (run === this.cameraRun) this.cameraFailed(e);
 		}
+	},
+
+	cameraStarted (source) {
+		this.cameraSource = source;
+		this.cameraOk = true;
+		this.error = null;
+		this.prevGray = null;
+		Log.info(`[MMM-MotionDetect] camera started (${source})`);
+		this.refreshVisibility();
+		this.updateDom();
+	},
+
+	cameraFailed (e) {
+		this.stopCamera();
+		this.error = e.message || String(e);
+		Log.error(`[MMM-MotionDetect] camera error: ${this.error}`);
+		this.cameraRetry = setTimeout(() => this.startCamera(), 30000);
 		this.refreshVisibility(); // camera problems -> show everything (fail open)
 		this.updateDom();
 	},
 
+	// Raspberry Pi camera modules are invisible to browsers: the node_helper reads them
+	// with rpicam-vid and the frames are fetched here.
+
+	/** Loads the current frame into this.frameCanvas. */
+	async fetchPiFrame () {
+		const res = await fetch("motiondetect/camera.jpg", { cache: "no-store" });
+		if (!res.ok) {
+			const body = await res.json().catch(() => ({}));
+			throw Object.assign(new Error(body.error || `HTTP ${res.status}`), { status: res.status });
+		}
+		const image = await createImageBitmap(await res.blob());
+		if (!this.frameCanvas) this.frameCanvas = document.createElement("canvas");
+		if (this.frameCanvas.width !== image.width || this.frameCanvas.height !== image.height) {
+			this.frameCanvas.width = image.width;
+			this.frameCanvas.height = image.height;
+		}
+		this.frameCanvas.getContext("2d").drawImage(image, 0, 0);
+		image.close();
+		this.frameId++;
+		this.frameAt = Date.now();
+	},
+
+	/** Waits for the first frame. Returns false if there is no Pi camera and a webcam may be used instead. */
+	async startPiCamera (run, required) {
+		const deadline = Date.now() + 20000;
+		while (run === this.cameraRun) {
+			try {
+				await this.fetchPiFrame();
+				return true;
+			} catch (e) {
+				if (!required && (e.status === 404 || e.status === 403)) return false;
+				if (e.status !== 503 || Date.now() > deadline) throw e;
+			}
+			await new Promise((r) => setTimeout(r, 300));
+		}
+		return false;
+	},
+
+	async pollPiCamera (run) {
+		while (run === this.cameraRun) {
+			await new Promise((r) => setTimeout(r, Math.min(1000, Math.max(100, Number(this.settings.motion.interval) || 250))));
+			if (run !== this.cameraRun) return;
+			try {
+				await this.fetchPiFrame();
+			} catch (e) {
+				if (run === this.cameraRun && Date.now() - this.frameAt > 5000) {
+					this.cameraFailed(e);
+					return;
+				}
+			}
+		}
+	},
+
 	stopCamera () {
+		this.cameraRun++;
 		if (this.stream) {
 			this.stream.getTracks().forEach((t) => t.stop());
 			this.stream = null;
@@ -280,7 +364,14 @@ Module.register("MMM-MotionDetect", {
 	},
 
 	videoReady () {
-		return this.cameraOk && this.video && this.video.readyState >= 2 && this.video.videoWidth > 0;
+		if (!this.cameraOk) return false;
+		if (this.cameraSource === "rpicam") return Date.now() - this.frameAt < 5000;
+		return Boolean(this.video) && this.video.readyState >= 2 && this.video.videoWidth > 0;
+	},
+
+	/** Element with the current camera image */
+	cameraImage () {
+		return this.cameraSource === "rpicam" ? this.frameCanvas : this.video;
 	},
 
 	// ------------------------------------------------------------------ main loop
@@ -304,6 +395,10 @@ Module.register("MMM-MotionDetect", {
 	},
 
 	detectMotion (now) {
+		if (this.cameraSource === "rpicam") {
+			if (this.frameId === this.motionFrameId) return; // no new image yet
+			this.motionFrameId = this.frameId;
+		}
 		const W = 160, H = 120, N = W * H;
 		if (!this.motionCanvas) {
 			this.motionCanvas = document.createElement("canvas");
@@ -311,7 +406,7 @@ Module.register("MMM-MotionDetect", {
 			this.motionCanvas.height = H;
 			this.motionCtx = this.motionCanvas.getContext("2d", { willReadFrequently: true });
 		}
-		this.motionCtx.drawImage(this.video, 0, 0, W, H);
+		this.motionCtx.drawImage(this.cameraImage(), 0, 0, W, H);
 		const data = this.motionCtx.getImageData(0, 0, W, H).data;
 		const gray = new Uint8Array(N);
 		for (let i = 0, j = 0; i < N; i++, j += 4) {
@@ -360,7 +455,7 @@ Module.register("MMM-MotionDetect", {
 		this.lastRecognition = Date.now();
 		try {
 			const results = await faceapi
-				.detectAllFaces(this.video, this.detectorOptions())
+				.detectAllFaces(this.snapshot(), this.detectorOptions())
 				.withFaceLandmarks()
 				.withFaceDescriptors();
 			const t = Date.now();
@@ -503,9 +598,10 @@ Module.register("MMM-MotionDetect", {
 
 	snapshot () {
 		const canvas = document.createElement("canvas");
-		canvas.width = this.video.videoWidth;
-		canvas.height = this.video.videoHeight;
-		canvas.getContext("2d").drawImage(this.video, 0, 0);
+		const image = this.cameraImage();
+		canvas.width = image.videoWidth || image.width;
+		canvas.height = image.videoHeight || image.height;
+		canvas.getContext("2d").drawImage(image, 0, 0);
 		return canvas;
 	},
 
@@ -554,7 +650,7 @@ Module.register("MMM-MotionDetect", {
 	drawPreview () {
 		if (!this.previewCanvas || !this.previewCanvas.isConnected) return;
 		const ctx = this.previewCanvas.getContext("2d");
-		ctx.drawImage(this.video, 0, 0, this.previewCanvas.width, this.previewCanvas.height);
+		ctx.drawImage(this.cameraImage(), 0, 0, this.previewCanvas.width, this.previewCanvas.height);
 		if (this.previewInfo) {
 			const names = Object.values(this.present).map((p) => p.name).join(", ") || "-";
 			this.previewInfo.textContent = `motion ${this.motionLevel.toFixed(1)}% · ${names}`;
@@ -565,6 +661,7 @@ Module.register("MMM-MotionDetect", {
 		if (!this.settings) return;
 		this.sendSocketNotification("STATUS", {
 			cameraOk: this.cameraOk,
+			cameraSource: this.cameraOk ? this.cameraSource : null,
 			error: this.error,
 			faceApiReady: this.faceApiReady,
 			faceApiLoaded: typeof faceapi !== "undefined",

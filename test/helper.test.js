@@ -246,3 +246,16 @@ test("lockout after 10 failed attempts", async () => {
 	helper.failures.clear();
 	assert.strictEqual((await raw(`${base}/status`, { authorization: "Bearer from-config-js" })).status, 200);
 });
+
+test("Pi camera frames are only served to the mirror itself", async () => {
+	helper.piCamera = { getFrame: async () => ({ frame: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) }), stop () {} };
+	const ok = await raw(`${gui()}/camera.jpg`);
+	assert.strictEqual(ok.status, 200);
+	assert.strictEqual(ok.headers.get("content-type"), "image/jpeg");
+	assert.strictEqual((await ok.arrayBuffer()).byteLength, 4);
+	assert.strictEqual((await raw(`${gui()}/camera.jpg`, { "x-forwarded-for": "192.168.1.5" })).status, 403);
+	helper.piCamera.getFrame = async () => ({ missing: true });
+	assert.strictEqual((await raw(`${gui()}/camera.jpg`)).status, 404);
+	helper.piCamera.getFrame = async () => ({ error: "busy" });
+	assert.strictEqual((await raw(`${gui()}/camera.jpg`)).status, 500);
+});

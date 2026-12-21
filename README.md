@@ -38,11 +38,12 @@ Everything else can be set in the web GUI. Values from the GUI override `config.
 
 ### Camera access
 
-The face and motion detection runs in the mirror's browser (`getUserMedia`), so the camera must be available to the browser/Electron that shows the mirror:
+Face and motion detection run in the mirror's browser/Electron. The camera type is set with `camera.source` (GUI: *Detection → Camera type*):
 
-- **USB webcams** work out of the box.
-- **Raspberry Pi camera modules** (libcamera) need a V4L2 device, e.g. on Raspberry Pi OS Bookworm start MagicMirror with `libcamerify` (`libcamerify npm run start`) or use a loopback device.
-- Browsers only allow camera access on `localhost` or `https`. When the mirror is shown on another device (server mode), that device's camera is used and the page must be opened via `https` or `localhost`.
+- **USB webcams** (`"browser"`) are opened by the browser itself.
+- **Raspberry Pi camera modules** (`"rpicam"`) are invisible to browsers. The module reads them with `rpicam-vid` (or `libcamera-vid`), which Raspberry Pi OS includes. If `rpicam-hello --list-cameras` shows the camera, no `libcamerify` or loopback device is needed. The mirror must be displayed on the Pi itself, and no other program may use the camera at the same time.
+- `"auto"` (default) uses a Raspberry Pi camera module if there is one, otherwise a webcam. Selecting a specific webcam also makes `"auto"` use that webcam.
+- For webcams, browsers only allow camera access on `localhost` or `https`. When the mirror is shown on another device (server mode), that device's camera is used and the page must be opened via `https` or `localhost`.
 - Only one browser window should run the mirror at a time, otherwise every window opens the camera.
 
 Recognition with the **Tiny** detector runs fine on a Raspberry Pi 4/5. For a Pi 3 increase the recognition interval and keep *Only recognize after motion* on.
@@ -116,7 +117,12 @@ All options with their defaults (see [`lib/defaults.js`](lib/defaults.js)):
 ```js
 config: {
 	language: "",                  // e-mail language, "" = mirror language
-	camera: { deviceId: "", width: 640, height: 480 },
+	camera: {
+		source: "auto",              // "auto" | "rpicam" (Raspberry Pi camera module) | "browser" (USB webcam)
+		deviceId: "",                // webcam to use, "" = default
+		width: 640,
+		height: 480
+	},
 	motion: {
 		enabled: true,
 		interval: 250,               // ms between motion checks

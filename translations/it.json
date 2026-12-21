@@ -106,7 +106,12 @@
 	"H_PRESENCE_TIMEOUT": "Per quanto tempo una persona è considerata presente dopo l'ultimo riconoscimento.",
 
 	"SEC_CAMERA": "Videocamera",
-	"F_CAMERA_DEVICE": "Videocamera",
+	"F_CAMERA_SOURCE": "Tipo di videocamera",
+	"H_CAMERA_SOURCE": "Automatico usa un modulo videocamera Raspberry Pi se collegato, altrimenti una webcam USB.",
+	"SRC_AUTO": "Automatico",
+	"SRC_RPICAM": "Modulo videocamera Raspberry Pi",
+	"SRC_BROWSER": "Webcam USB",
+	"F_CAMERA_DEVICE": "Webcam USB",
 	"F_DEFAULT_DEVICE": "Videocamera predefinita",
 	"F_WIDTH": "Larghezza (px)",
 	"F_HEIGHT": "Altezza (px)",

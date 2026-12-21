@@ -26,6 +26,7 @@ try {
 const DEFAULTS = require("./lib/defaults");
 const { deepMerge, diff, sanitize, clone, isHolidayActive, slugify, hashPassword, verifyPassword, generateToken, hashToken, verifyToken, format } = require("./lib/utils");
 const { sendMail } = require("./lib/mailer");
+const { PiCamera } = require("./lib/picamera");
 
 const MASK = "********";
 const BASE = "/motiondetect";
@@ -52,9 +53,14 @@ module.exports = NodeHelper.create({
 		this.statusAt = 0;
 		this.lastAlertAt = 0;
 		this.captures = new Map();
+		this.piCamera = new PiCamera({ log: Log });
 
 		this.registerRoutes();
 		Log.log(`[MMM-MotionDetect] web GUI available at http://<mirror-ip>:<port>${BASE}  (data: ${this.dataDir})`);
+	},
+
+	stop () {
+		if (this.piCamera) this.piCamera.stop();
 	},
 
 	// ------------------------------------------------------------------ storage helpers
@@ -457,6 +463,19 @@ ${invalid ? `<p class="err">${escapeHtml(t.AUTH_INVALID)}</p>` : `<p>${escapeHtm
 			dataDir: this.dataDir
 		})));
 
+		// ---- Raspberry Pi camera frames for the mirror itself. The mirror has no login, so
+		// only the browser running on this machine may read them.
+		app.get(`${BASE}/camera.jpg`, h(async (req, res) => {
+			if (!isLocalRequest(req)) throw httpError(403, "only available on the mirror itself");
+			const { width, height } = this.getSettings().camera;
+			const r = await this.piCamera.getFrame({ width: evenSize(width, 640), height: evenSize(height, 480) });
+			res.set("Cache-Control", "no-store");
+			if (r.missing) throw httpError(404, "no Raspberry Pi camera found");
+			if (r.error) throw httpError(500, r.error);
+			if (r.starting) throw httpError(503, "camera is starting");
+			res.type("jpeg").send(r.frame);
+		}));
+
 		// ---- settings
 		app.get(`${api}/settings`, auth, h(() => ({ settings: this.maskedSettings(), defaults: DEFAULTS })));
 		app.post(`${api}/settings`, auth, h((req) => {
@@ -623,6 +642,20 @@ function requestToken (req) {
 		}
 	}
 	return null;
+}
+
+/** True if the request comes directly from this machine (not through a reverse proxy). */
+function isLocalRequest (req) {
+	if (req.headers["x-forwarded-for"] || req.headers.forwarded || req.headers["x-real-ip"]) return false;
+	const plain = (a) => String(a || "").replace(/^::ffff:/, "");
+	const remote = plain(req.socket.remoteAddress);
+	return remote === "::1" || remote.startsWith("127.") || (remote !== "" && remote === plain(req.socket.localAddress));
+}
+
+/** Video sizes must be even, positive integers. */
+function evenSize (value, fallback) {
+	const n = Math.floor(Number(value) / 2) * 2;
+	return n >= 64 && n <= 4096 ? n : fallback;
 }
 
 function escapeHtml (s) {

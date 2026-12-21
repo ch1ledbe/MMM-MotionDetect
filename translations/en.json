@@ -106,7 +106,12 @@
 	"H_PRESENCE_TIMEOUT": "How long a person counts as present after being seen the last time.",
 
 	"SEC_CAMERA": "Camera",
-	"F_CAMERA_DEVICE": "Camera",
+	"F_CAMERA_SOURCE": "Camera type",
+	"H_CAMERA_SOURCE": "Automatic uses a Raspberry Pi camera module if one is connected, otherwise a USB webcam.",
+	"SRC_AUTO": "Automatic",
+	"SRC_RPICAM": "Raspberry Pi camera module",
+	"SRC_BROWSER": "USB webcam",
+	"F_CAMERA_DEVICE": "USB webcam",
 	"F_DEFAULT_DEVICE": "Default camera",
 	"F_WIDTH": "Width (px)",
 	"F_HEIGHT": "Height (px)",

@@ -31,6 +31,7 @@
 				{ k: "recognition.presenceTimeout", t: "number", l: "F_PRESENCE_TIMEOUT", h: "H_PRESENCE_TIMEOUT", min: 5, max: 3600, step: 5 }
 			] },
 			{ title: "SEC_CAMERA", fields: [
+				{ k: "camera.source", t: "select", l: "F_CAMERA_SOURCE", h: "H_CAMERA_SOURCE", options: [["auto", "SRC_AUTO"], ["rpicam", "SRC_RPICAM"], ["browser", "SRC_BROWSER"]] },
 				{ k: "camera.deviceId", t: "camera", l: "F_CAMERA_DEVICE" },
 				{ k: "camera.width", t: "number", l: "F_WIDTH", min: 160, max: 1920, step: 1 },
 				{ k: "camera.height", t: "number", l: "F_HEIGHT", min: 120, max: 1080, step: 1 }
@@ -324,7 +325,7 @@
 				break;
 			case "select":
 				input = el("select", { id, onchange: (e) => onChange(f.num ? Number(e.target.value) : e.target.value) },
-					f.options.map(([v, label]) => el("option", { value: v, text: label, selected: String(v) === String(value) })));
+					f.options.map(([v, label]) => el("option", { value: v, text: t(label), selected: String(v) === String(value) })));
 				break;
 			case "camera": {
 				const devices = (status && status.status && status.status.devices) || [];
