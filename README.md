@@ -8,6 +8,10 @@ A [MagicMirror²](https://magicmirror.builders) module that
 - is translated into **English, German, French, Spanish, Italian and Dutch** (uses the mirror's `language` setting, like other modules)
 - comes with a **web GUI** (`http://<mirror-ip>:8080/motiondetect`) for all settings, enrolling persons, live view, events and alert pictures
 
+<img src="screenshots/status.png" alt="Web GUI, Status tab: camera state, live view with a recognized and an unknown face, events and alert snapshots" width="700">
+
+*The web GUI with demo data. More screenshots are in the sections below.*
+
 ## Installation
 
 ```bash
@@ -62,6 +66,23 @@ Open `http://<mirror-ip>:8080/motiondetect` (port = MagicMirror `port`). Your br
 | **E-mail** | SMTP settings, recipients, e-mail language, test e-mail |
 | **Security** | Password and access token for the web GUI |
 
+**Persons** – add people and their face samples:
+
+<img src="screenshots/persons.png" alt="Persons tab with two persons and their face samples" width="700">
+
+<details>
+<summary>More screenshots: Detection and E-mail</summary>
+
+**Detection**
+
+<img src="screenshots/detection.png" alt="Detection tab: motion detection, face recognition and camera settings" width="700">
+
+**E-mail**
+
+<img src="screenshots/email.png" alt="E-mail tab: SMTP settings and test e-mail button" width="700">
+
+</details>
+
 ### Access token
 
 Instead of (or in addition to) the password you can use an **access token** – handy as a bookmark on your phone or for scripts and home automation.
@@ -75,6 +96,8 @@ Instead of (or in addition to) the password you can use an **access token** – 
    ```
 
    (`X-MotionDetect-Token: <token>` works as well.)
+
+<img src="screenshots/security.png" alt="Security tab: password and a newly generated access token" width="700">
 
 The token is shown only once – the mirror stores just its SHA-256 hash. *Generate new token* invalidates the old one, *Revoke token* removes it. You can also set a token in `config.js` (`admin: { token: "..." }`); a token generated in the GUI takes precedence.
 
@@ -99,6 +122,10 @@ The class name is `md-` + the person's name in lower case with spaces/special ch
 { module: "calendar", position: "top_left", classes: "md-anna", config: { /* Anna's calendar */ } },
 ```
 
+The **Display** tab shows which module is visible for whom:
+
+<img src="screenshots/display.png" alt="Display tab: visibility settings and table of modules with the persons who can see them" width="700">
+
 If the camera fails, all modules are shown so the mirror never stays empty.
 
 ## Holiday mode
@@ -109,6 +136,8 @@ Holiday mode is active when it is switched on (GUI, `config.js`, or notification
 - after `alertDelay` seconds the module checks whether a known person was recognized (e.g. a neighbour you enrolled) – then no alert is sent,
 - otherwise a snapshot is saved (last 50 are kept, visible in the GUI) and an e-mail is sent,
 - at most one alert every `cooldownMinutes`.
+
+<img src="screenshots/holiday.png" alt="Holiday tab: holiday mode switch, scheduled periods and alert rules" width="700">
 
 ## Configuration reference
 
