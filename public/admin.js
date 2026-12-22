@@ -162,6 +162,11 @@
 	}
 
 	const fmtTime = (ms) => (ms ? new Date(ms).toLocaleString(currentLang()) : t("ST_NEVER"));
+	// alert files are named after their UTC time: 2026-12-21T12-37-26-123Z.jpg
+	const alertTime = (file) => {
+		const ms = Date.parse(file.replace(/^(.+T\d\d)-(\d\d)-(\d\d)-(\d+Z)\.jpg$/, "$1:$2:$3.$4"));
+		return Number.isNaN(ms) ? file : fmtTime(ms);
+	};
 	const ago = (ms) => {
 		if (!ms) return t("ST_NEVER");
 		const s = Math.round((Date.now() - ms) / 1000);
@@ -541,7 +546,7 @@
 			$("#alerts").replaceChildren(...(alerts.length
 				? alerts.slice(0, 24).map((f) => el("a", { href: `${API}/alerts/${encodeURIComponent(f)}`, target: "_blank" },
 					el("img", { src: `${API}/alerts/${encodeURIComponent(f)}`, loading: "lazy", alt: f }),
-					el("div", { class: "cap", text: f.replace(/T(\d\d)-(\d\d)-(\d\d).*/, " $1:$2:$3") })))
+					el("div", { class: "cap", text: alertTime(f) })))
 				: [el("p", { class: "hint", text: t("NO_ALERTS") })]));
 		} catch {
 			/* offline / not authorised */
